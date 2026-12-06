@@ -68,7 +68,7 @@ class MCPTools:
         получается RuntimeError: стек ресурсов внутри опирается на cancel scope
         anyio, а тот обязан закрываться в той же задаче, в которой открыт.
         """
-        params = StdioServerParameters(command=sys.executable, args=[server_script])
+        params = StdioServerParameters(command=sys.executable, args=["-X", "utf8", server_script])
         async with AsyncExitStack() as stack:
             read, write = await stack.enter_async_context(stdio_client(params))
             self._session = await stack.enter_async_context(ClientSession(read, write))
@@ -113,6 +113,9 @@ class MCPTools:
         if k is not None:
             args["k"] = k
         return [Chunk(**item) for item in self.call("search_filtered", **args)]
+
+    def search_passages(self, query: str, phrases: list[str]) -> list[Chunk]:
+        return [Chunk(**item) for item in self.call("search_passages", query=query, phrases=phrases)]
 
     def get_history(self, session_id: str, n: int | None = None) -> list[Message]:
         args = {"session_id": session_id}

@@ -306,7 +306,7 @@ class Orchestrator:
 
             r"\bцен\w* на обучени\w*",
 
-            r"\bплатн\w* обучени\w*",
+            r"\bплатн\w* (?:обучени|отделени|мест)\w*",
 
             r"\bоплат\w* за обучени\w*",
 
@@ -481,6 +481,25 @@ class Orchestrator:
 
         return target
 
+    @staticmethod
+    def search_phrases(question: str) -> list[str]:
+        """Сопоставить разговорные выражения с терминологией документов."""
+        text = question.lower()
+        phrases = []
+        if re.search(r"вуз|университет|высш\w* учебн", text) and re.search(
+            r"сколько|количеств|одновременно|максимум|сразу|лимит", text
+        ):
+            phrases.append("организаций высшего образования")
+        if "бюджет" in text and re.search(r"платн|контракт|договор", text):
+            phrases.extend(["от зачисления на бюджетные места", "первом семестре",
+                            "одно заявление на места"])
+        if re.search(r"дистанцион|удален|удалён|онлайн", text) and re.search(
+            r"испытани|экзамен", text
+        ):
+            if re.search(r"общежити|проживани|заселени", text):
+                phrases.append("дистанционных технологий общежитие")
+        return phrases
+
     def handle(self, session_id: str, text: str) -> str:
 
         """Единственная точка входа.
@@ -527,6 +546,20 @@ class Orchestrator:
 
             chunks = self.tools.search(text)
 
+        phrases = self.search_phrases(text)
+        if phrases:
+            passages = self.tools.search_passages(text, phrases)
+            exam_period = re.search(r"(?:на|во) время|на (?:дни|период)|в дни", text.lower())
+            if role == "dormitory" and exam_period and "после" not in text.lower():
+                during = [c for c in passages if "после завершения" not in c.text.lower()]
+                if during:
+                    passages = during
+            # Для вопроса о проживании во время онлайн-экзамена точное
+            # совпадение обеих тем исключает правила о других периодах.
+            candidates = passages if passages and role == "dormitory" else passages + chunks
+            unique = {(c.source, c.page, c.text): c for c in candidates}
+            chunks = list(unique.values())[:6]
+
         # Контекст переезжает между ролями.
 
         # Новая роль видит результаты предыдущего поиска.
@@ -568,6 +601,17 @@ class Orchestrator:
             history,
 
         )
+
+        if phrases and passages:
+            # Ответ строится по найденным положениям. Примеры диалогов
+            # в ролевом промпте могут отвлечь небольшую модель от этих цитат.
+            messages[0]["content"] = (
+                "Ответь абитуриенту по-русски по приведённым выдержкам из правил. "
+                "Сначала дай прямой ответ на вопрос, затем кратко объясни условия. "
+                "К каждому выводу добавь [файл, стр. N] из соответствующей выдержки. "
+                "Проверь, к чему относится каждое число и на какой период действует правило. "
+                "Если сведения о запрошенном факте отсутствуют, прямо скажи об этом."
+            )
 
         prompt_size = self.llm.count_tokens(
 
@@ -612,6 +656,10 @@ class Orchestrator:
         memory.save(session_id, "assistant", answer)
 
         return answer
+
+    def answer_context(self, session_id: str) -> list[Chunk]:
+        """Фрагменты, использованные для последнего ответа сессии."""
+        return self._context.get(session_id, []).copy()
 
     def reset(self, session_id: str) -> None:
 

@@ -18,6 +18,8 @@ mcp_server.py — MCP-сервер, отдающий инструменты ра
 
 from mcp.server.fastmcp import FastMCP
 
+import re
+
 import config
 
 mcp = FastMCP("iis-rag")
@@ -63,6 +65,23 @@ def search_filtered(query: str, filters: dict, k: int = config.TOP_K) -> list[di
         # ChromaDB требует явный оператор при нескольких условиях
         where = {"$and": [{key: value} for key, value in filters.items()]}
     return _to_chunks(collection.query(query_texts=[query], n_results=k, where=where))
+
+
+@mcp.tool()
+def search_passages(query: str, phrases: list[str], k: int = 2) -> list[dict]:
+    """Искать по всему корпусу в отрывках с термином из правил приёма."""
+    collection = config.get_collection()
+    chunks = []
+    for phrase in phrases:
+        result = collection.query(query_texts=[query], where_document={"$contains": phrase},
+                                  n_results=k)
+        for chunk in _to_chunks(result):
+            sentences = re.split(r"(?<=[.!?])\s+", chunk["text"])
+            matches = [sentence for sentence in sentences if phrase in sentence]
+            if matches:
+                chunk["text"] = " ".join(matches)
+                chunks.append(chunk)
+    return chunks
 
 
 @mcp.tool()

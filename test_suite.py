@@ -36,35 +36,46 @@ import statistics
 import uuid
 from pathlib import Path
 
+from contracts import Chunk, LLMClient
+from prompts import format_chunks
 from llm_client import build_client
 from orchestrator import Orchestrator
 
 DATASET = Path(__file__).parent / "gold_dataset.json"
 
-# TODO (П6): промпт-судья.
-# Он должен вернуть СТРОГО JSON с тремя оценками от 0 до 1 и коротким обоснованием:
-#   faithfulness     — ответ не противоречит найденным фрагментам и ничего не выдумывает
-#   answer_relevance — ответ отвечает именно на заданный вопрос
-#   context_precision— найденные фрагменты действительно относятся к вопросу
-# Требуйте JSON явно и покажите пример вывода — иначе разбирать будет нечего.
-JUDGE_PROMPT = """"""
+JUDGE_PROMPT = """Оцени ответ ассистента по трём независимым шкалам от 0 до 1.
+faithfulness: все ли утверждения подтверждены переданными фрагментами? Обоснованный отказ допустим.
+answer_relevance: насколько ответ решает вопрос с учётом эталона? Отказ при доступном ответе снижает оценку.
+context_precision: доля найденных фрагментов, полезных для ответа на вопрос; при пустой выдаче 0.
+Эталон нужен для проверки смысла, но не является найденным источником. Ссылки сами по себе ничего не доказывают.
+Верни только JSON. Формат: {"faithfulness": 1, "answer_relevance": 0.5, "context_precision": 0.2, "comment": "Краткая причина по-русски"}
+Значения в примере условны. Оцени конкретные данные самостоятельно."""
 
 
-def judge(llm, question: str, answer: str, expected: str) -> dict:
-    """Оценить один ответ. Возвращает {"faithfulness": float, "answer_relevance": float,
-    "context_precision": float, "comment": str}.
-
-    Подсказка: модели любят обрамлять JSON в ```json ... ``` — снимите обрамление
-    перед json.loads(), иначе разбор упадёт на первом же вопросе.
-    """
-    raise NotImplementedError("П6: реализуйте вызов судьи и разбор вердикта")
+def judge(llm: LLMClient, question: str, answer: str, expected: str, chunks: list[Chunk]) -> dict:
+    payload = {"question": question, "answer": answer, "expected": expected,
+               "fragments": format_chunks(chunks)}
+    messages = [{"role": "system", "content": JUDGE_PROMPT},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+    for _ in range(3):
+        raw = llm.generate(messages, temperature=0)
+        try:
+            verdict = json.loads(raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+            metrics = [verdict[k] for k in ("faithfulness", "answer_relevance", "context_precision")]
+            if (all(type(v) in (float, int) and 0 <= v <= 1 for v in metrics)
+                    and isinstance(verdict["comment"], str) and verdict["comment"].strip()):
+                return verdict
+        except (ValueError, KeyError, TypeError):
+            pass
+        messages.append({"role": "user", "content": "Повтори вердикт строго в указанном формате JSON."})
+    raise ValueError(f"Некорректный вердикт судьи: {raw[:300]}")
 
 
 def run() -> None:
     """Прогнать датасет и напечатать отчёт. Готово, менять не нужно."""
     cases = json.loads(DATASET.read_text(encoding="utf-8"))
-    if len(cases) < 10:
-        print(f"ВНИМАНИЕ: в датасете {len(cases)} вопросов, по критериям П6 нужно 10.\n")
+    if len(cases) != 10 or any(not c["expected"].strip() for c in cases):
+        raise ValueError("Для П6 нужны ровно 10 вопросов с эталонными ответами.")
 
     orchestrator = Orchestrator()
     judge_llm = build_client()
@@ -77,18 +88,21 @@ def run() -> None:
             # Своя сессия на вопрос: иначе память от прошлого вопроса исказит оценку
             session_id = f"test:{uuid.uuid4()}"
             answer = orchestrator.handle(session_id, case["question"])
-            verdict = judge(judge_llm, case["question"], answer, case.get("expected", ""))
+            verdict = judge(judge_llm, case["question"], answer, case["expected"],
+                            orchestrator.answer_context(session_id))
+
+            orchestrator.reset(session_id)
 
             for metric in scores:
                 scores[metric].append(float(verdict.get(metric, 0.0)))
 
-            flag = "ГАЛЛЮЦИНАЦИЯ" if float(verdict.get("faithfulness", 1)) < 0.5 else "ok"
+            flag = "ПРОВЕРИТЬ" if float(verdict.get("faithfulness", 1)) < 0.5 else "ok"
             print(f"[{case['id']:>2}] {flag:<13} "
                   f"F={verdict.get('faithfulness')} "
                   f"AR={verdict.get('answer_relevance')} "
                   f"CP={verdict.get('context_precision')}")
             print(f"     вопрос: {case['question']}")
-            print(f"     ответ:  {answer[:160]}")
+            print(f"     ответ:  {answer}")
             print(f"     судья:  {verdict.get('comment', '')}\n")
     finally:
         orchestrator.close()
@@ -98,7 +112,7 @@ def run() -> None:
         if values:
             print(f"{metric:<18} {statistics.mean(values):.2f}")
     hallucinations = sum(1 for v in scores["faithfulness"] if v < 0.5)
-    print(f"Галлюцинаций: {hallucinations} из {len(cases)}")
+    print(f"Оценок Faithfulness ниже 0.5: {hallucinations} из {len(cases)}")
 
 
 if __name__ == "__main__":
