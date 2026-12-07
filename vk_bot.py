@@ -30,15 +30,9 @@ orchestrator = Orchestrator()
 @bot.on.private_message()
 async def handle_message(message: VkMessage) -> None:
     session_id = f"vk:{message.peer_id}"
-    text = (message.text or "").strip()
-
-    if not text:
-        await message.answer("Пришлите вопрос текстом.")
-        return
-
     # handle() синхронный и ходит в сеть — уводим его с event loop бота,
     # иначе один медленный запрос заморозит всех остальных пользователей.
-    answer = await asyncio.to_thread(orchestrator.handle, session_id, text)
+    answer = await asyncio.to_thread(orchestrator.handle, session_id, message.text or "")
     await message.answer(answer)
 
 

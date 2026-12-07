@@ -58,6 +58,17 @@ def window(session_id: str, n: int = config.MEMORY_WINDOW) -> list[Message]:
     return [Message(*row) for row in reversed(rows)]
 
 
+def user_question(session_id: str, *, first: bool) -> str | None:
+    """Вернуть первую или последнюю реплику пользователя в этой сессии."""
+    order = "ASC" if first else "DESC"
+    with closing(connect()) as conn:
+        row = conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND role = 'user' "
+            f"ORDER BY id {order} LIMIT 1", (session_id,),
+        ).fetchone()
+    return row[0] if row else None
+
+
 def clear(session_id: str) -> None:
     """Удалить все сообщения указанной сессии."""
     with closing(connect()) as conn, conn:

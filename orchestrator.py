@@ -510,6 +510,10 @@ class Orchestrator:
 
         """
 
+        text = text.strip()
+        if not text:
+            return "Пришлите вопрос текстом."
+
         verdict = guardrails.check(text)
 
         if not verdict.allowed:
@@ -527,6 +531,18 @@ class Orchestrator:
             )
 
             return BLOCKED_REPLY
+
+        recall = re.fullmatch(
+            r"(?:напомни[, ]+)?(?:какой (?:был )?мой|повтори мой) "
+            r"(первый|предыдущий|последний) вопрос[?!. ]*", text, re.IGNORECASE,
+        )
+        if recall:
+            prior = memory.user_question(session_id, first=recall[1].lower() == "первый")
+            answer = f"Вы спрашивали: «{prior}»" if prior else "В этой сессии ещё нет предыдущих вопросов."
+            self._context.pop(session_id, None)
+            memory.save(session_id, "user", text)
+            memory.save(session_id, "assistant", answer)
+            return answer
 
         previous_role = self._state.get(session_id, self.INITIAL_ROLE)
 

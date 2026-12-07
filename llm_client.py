@@ -48,22 +48,27 @@ class GigaChatClient:
 class OllamaClient:
     """Клиент локальной модели через HTTP API Ollama."""
 
-    def __init__(self):
+    def __init__(self, *, json_output: bool = False):
+        self.json_output = json_output
         self.model = config.OLLAMA_MODEL
         self.host = config.OLLAMA_HOST.rstrip("/")
 
     def generate(self, messages: list[dict], temperature: float = 0.3) -> str:
         import requests
 
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": temperature},
+        }
+        if self.json_output:
+            payload["format"] = "json"
+            payload["options"]["num_predict"] = 256
         try:
             response = requests.post(
                 f"{self.host}/api/chat",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": False,
-                    "options": {"temperature": temperature},
-                },
+                json=payload,
                 timeout=OLLAMA_TIMEOUT,
             )
             response.raise_for_status()
@@ -84,10 +89,10 @@ class OllamaClient:
         return len(text) // 3
 
 
-def build_client() -> LLMClient:
+def build_client(*, json_output: bool = False) -> LLMClient:
     """Выбрать бэкенд по LLM_BACKEND."""
     if config.LLM_BACKEND == "ollama":
-        return OllamaClient()
+        return OllamaClient(json_output=json_output)
     if config.LLM_BACKEND == "gigachat":
         return GigaChatClient()
     if config.LLM_BACKEND == "fake":
