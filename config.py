@@ -35,12 +35,12 @@ TOP_K = 5             # сколько чанков возвращает пои�
 MEMORY_WINDOW = 10    # сколько последних сообщений уходит в контекст LLM
 
 # --- LLM ---
-LLM_BACKEND = os.getenv("LLM_BACKEND", "gigachat")
+LLM_BACKEND = (os.getenv("LLM_BACKEND") or "gigachat")
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "")
-GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat")
-GIGACHAT_VERIFY_SSL = os.getenv("GIGACHAT_VERIFY_SSL", "false").lower() == "true"
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "deepseek-r1:1.5b")
+GIGACHAT_MODEL = (os.getenv("GIGACHAT_MODEL") or "GigaChat")
+GIGACHAT_VERIFY_SSL = (os.getenv("GIGACHAT_VERIFY_SSL") or "false").lower() == "true"
+OLLAMA_HOST = (os.getenv("OLLAMA_HOST") or "http://localhost:11434")
+OLLAMA_MODEL = (os.getenv("OLLAMA_MODEL") or "deepseek-r1:1.5b")
 
 # --- Экономика (П8) ---
 # Цена за 1 000 000 токенов в рублях. Тарифы меняются — подставьте актуальные
